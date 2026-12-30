@@ -54,6 +54,7 @@ test('question progression retains local state after navigation and reload',asyn
   await expect.poll(attempts).toBe(2);
   const stateBefore=await page.evaluate(()=>JSON.parse(localStorage.getItem('kirthiverse.hitech.lessoncheck.v1')));
   await page.reload();await expect(page.locator('[data-lesson-practice="v2"]')).toBeVisible();
+  await expect(page.locator('[data-lesson-practice="v2"]')).toContainText('Question 2 of');
   const stateAfter=await page.evaluate(()=>JSON.parse(localStorage.getItem('kirthiverse.hitech.lessoncheck.v1')));
   expect(stateAfter).toEqual(stateBefore);
   const id=decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
@@ -87,3 +88,26 @@ test('open-ended response is self-rated and never recorded as automatically veri
   expect(values[0].verifiedCorrect).toBe(false);
   expect(values[0].selfRating).toBe('understood');
 });
+
+ test('unfinished Science answer and checked history survive reload and question navigation',async({page})=>{
+  await page.goto('/lesson/science.cbse8.curiosity.ch4.heating-effect-and-safety.v1');
+  const root=page.locator('[data-lesson-practice="v2"]'),answer=root.locator('#lc-answer');
+  await expect(root).toContainText('Question 1 of');
+  await answer.fill('short circuit');
+  await root.locator('#lc-form button[type=submit]').click();
+  await expect(root.locator('#lc-status')).toContainText('Correct');
+  await root.getByRole('button',{name:'Next'}).click();
+  await answer.fill('melts and breaks the circuit');
+  await page.reload();
+  await expect(root).toContainText('Question 2 of');
+  await expect(answer).toHaveValue('melts and breaks the circuit');
+  await root.getByRole('button',{name:'Previous'}).click();
+  await expect(root.locator('#lc-status')).toContainText('Previously checked correct');
+  await expect(answer).toHaveValue('');
+  await root.getByRole('button',{name:'Next'}).click();
+  await expect(answer).toHaveValue('melts and breaks the circuit');
+  await answer.fill('');
+  await page.reload();
+  await expect(root).toContainText('Question 2 of');
+  await expect(answer).toHaveValue('');
+ });

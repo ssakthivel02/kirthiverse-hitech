@@ -5,7 +5,9 @@
   const KEY='kirthiverse.hitech.lessoncheck.v1';
   const norm=s=>String(s??'').trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}.\-]/gu,'');
   const read=()=>{try{const o=JSON.parse(localStorage.getItem(KEY)||'{}');return o&&typeof o==='object'?o:{}}catch{return{}}};
-  const write=v=>{try{localStorage.setItem(KEY,JSON.stringify(v))}catch{}};
+  const write=v=>{try{localStorage.setItem(KEY,JSON.stringify(v));return true}catch{return false}};
+  const DRAFT_LIMIT=2000, DRAFT_AGE=24*60*60*1000;
+  const validDraft=d=>d&&typeof d.text==='string'&&d.text.length<=DRAFT_LIMIT&&Number.isFinite(d.at)&&Date.now()-d.at>=0&&Date.now()-d.at<DRAFT_AGE;
   const assistanceEnabled=()=>window.KV_ASSISTANCE_ENABLED?window.KV_ASSISTANCE_ENABLED():true;
   const qid=(a,i)=>String(a.stableAssessmentId||a.id||a.assessmentId||('question-'+i));
   const question=a=>typeof a.questionActivity==='string'?a.questionActivity:String(a.questionActivity?.prompt||'');
@@ -30,12 +32,16 @@
     if(!questions.length)return;
     block.dataset.checkInjected='1';
     const details=block.querySelector('details'),prompt=block.querySelector('h3'),type=block.querySelector('small'),count=block.querySelector('.count');
-    let index=0;
+    const saved=read()[id]||{};
+    const stableKeys=questions.map(a=>String(a.stableAssessmentId||a.id||a.assessmentId||''));
+    const stable=key=>!!key&&stableKeys.filter(k=>k===key).length===1;
+    const restored=stable(saved.activeAssessmentId)?stableKeys.indexOf(saved.activeAssessmentId):-1;
+    let index=restored>=0?restored:0;
     const box=document.createElement('div');box.className='lc-box';box.setAttribute('data-lesson-practice','v2');
     const title=document.createElement('label');title.textContent='CHECK YOUR ANSWER';box.appendChild(title);
     const progress=document.createElement('p');progress.setAttribute('aria-live','polite');box.appendChild(progress);
     const form=document.createElement('form');form.id='lc-form';
-    const answer=document.createElement('input');answer.id='lc-answer';answer.setAttribute('aria-label','Your answer');answer.autocomplete='off';answer.placeholder='Type your answer';form.appendChild(answer);
+    const answer=document.createElement('input');answer.id='lc-answer';answer.setAttribute('aria-label','Your answer');answer.autocomplete='off';answer.maxLength=DRAFT_LIMIT;answer.placeholder='Type your answer';form.appendChild(answer);
     const submit=document.createElement('button');submit.type='submit';submit.className='primary';submit.textContent='Check';form.appendChild(submit);box.appendChild(form);
     const status=document.createElement('p');status.id='lc-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');box.appendChild(status);
     const self=document.createElement('div');self.hidden=true;
@@ -51,6 +57,15 @@
     const next=document.createElement('button');next.type='button';next.textContent='Next';
     nav.append(previous,next);box.appendChild(nav);
     block.insertBefore(box,details||null);
+    function persistResume(saveDraft){
+      const key=stableKeys[index];if(!stable(key))return;
+      const data=read(),old=data[id]||{},drafts={};
+      for(const k of stableKeys){const d=old.drafts?.[k];if(stable(k)&&validDraft(d))drafts[k]=d;}
+      if(saveDraft){if(answer.value)drafts[key]={text:answer.value.slice(0,DRAFT_LIMIT),at:Date.now()};else delete drafts[key];}
+      data[id]={...old,activeAssessmentId:key,drafts};
+      if(!write(data))status.textContent='Unable to save your place on this device.';
+    }
+    answer.addEventListener('input',()=>persistResume(true));
     function render(){
       const q=questions[index],old=read()[id]||{},prior=(old.questions||{})[qid(q,index)]||{};
       if(prompt)prompt.textContent=question(q);
@@ -58,7 +73,8 @@
       if(count)count.textContent=String(questions.length)+' canonical assessment records attached to this lesson.';
       if(details){const b=details.querySelector('.answer b'),p=details.querySelector('.answer p');if(b)b.textContent=String(q.correctAnswer);if(p)p.textContent=String(q.explanation||'Review the lesson reasoning.');details.open=false;details.style.display=(assistanceEnabled()||prior.attempts>0)?'':'none';}
       progress.textContent='Question '+(index+1)+' of '+questions.length;
-      answer.value='';answer.placeholder=Array.isArray(q.options)&&q.options.length?'Type an option letter or answer':'Type your answer';
+      const draft=stable(stableKeys[index])?old.drafts?.[stableKeys[index]]:null;
+      answer.value=validDraft(draft)?draft.text:'';answer.placeholder=Array.isArray(q.options)&&q.options.length?'Type an option letter or answer':'Type your answer';
       answer.setAttribute('aria-label','Answer to question '+(index+1));
       status.textContent=prior.attempts?(prior.verifiedCorrect?'Previously checked correct ✓':'Previous attempt saved; review or try again.'):'Answer this question to see feedback.';
       submit.textContent=openEnded(q)?'Compare answer':'Check';
@@ -72,14 +88,17 @@
       const attempts=(prior.attempts||0)+1;
       entries[key]={...prior,attempts,verifiedCorrect:correct||!!prior.verifiedCorrect,lastAnswer:val,at:new Date().toISOString()};
       data[id]={...old,questions:entries,assessmentId:key,attempts:(old.attempts||0)+1,correct:!!old.correct||correct,lastAnswer:val,at:new Date().toISOString()};
-      write(data);
+      const stableKey=stableKeys[index];
+      if(stable(stableKey)){const drafts={...(old.drafts||{})};delete drafts[stableKey];data[id]={...data[id],activeAssessmentId:stableKey,drafts};}
+      const persisted=write(data);
       if(isOpen){status.textContent='Model answer available below. Compare it with your response and self-rate.';self.hidden=false;}
       else status.textContent=correct?'Correct ✓ — nice work.':(attempts>=2?'Not quite — review the guidance below.':'Not quite — try again.');
       if(details&&(correct||isOpen||attempts>=2||assistanceEnabled()))details.style.display='';
+      if(!persisted){status.textContent+=' Unable to save this attempt on this device.';return;}
       dispatchEvent(new CustomEvent('kv:lessoncheck',{detail:{lessonId:id,correct,attempts:data[id].attempts,assessmentId:key,mode:isOpen?'self-review':'auto-check'}}));
     });
-    previous.addEventListener('click',()=>{if(index>0){index--;render()}});
-    next.addEventListener('click',()=>{if(index<questions.length-1){index++;render()}});
+    previous.addEventListener('click',()=>{if(index>0){index--;render();persistResume(false)}});
+    next.addEventListener('click',()=>{if(index<questions.length-1){index++;render();persistResume(false)}});
     render();
   }
   addEventListener('kv:rendered',()=>setTimeout(inject,0));

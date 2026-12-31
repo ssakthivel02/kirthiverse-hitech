@@ -114,7 +114,7 @@
     const weakAreas=new Set([...(diagnostic?.weakTopics||[]),...(speedlab.weakOps||[])]);
     const strongAreas=new Set(diagnostic?.strongTopics||[]);
     const speedlabBests=Object.entries(speedlab.bestByKey||{});
-    const sessionsLogged=(speedlab.history||[]).length+Object.keys(lessonCheck).length+(diagnostic?1:0);
+    const sessionsLogged=(speedlab.history||[]).length+Object.values(lessonCheck).filter(c=>c?.at).length+(diagnostic?1:0);
 
     return {profile,g,summary,rec,recentActivity,weakAreas:[...weakAreas],strongAreas:[...strongAreas],diagnostic,speedlab,speedlabBests,sessionsLogged};
   }
